@@ -1093,6 +1093,24 @@ void PrintObject::carve_wipe_tower_pocket()
         pockets.emplace_back(std::move(pocket));
     }
     const BoundingBox pockets_bbox = get_extents(pockets);
+    // The object has to enclose the shaft with a wall on every tower layer, or the tower prints in the open and
+    // the wall around it has nothing to hold on to.
+    const double   margin   = 2.;
+    const Polygons enclosed = offset(pockets, float(scale_(margin)));
+    for (const Layer *layer : m_layers) {
+        if (layer->print_z < bottom_z - EPSILON || layer->print_z > top_z + EPSILON)
+            continue;
+        Polygons slices;
+        for (const LayerRegion *layerm : layer->regions())
+            append(slices, to_polygons(layerm->slices.surfaces));
+        // ponytail: with several objects a shaft that misses this one entirely may sit in another, so only a lone
+        // object is checked for that.
+        const bool touches = ! intersection(pockets, slices).empty();
+        if ((touches || m_print->objects().size() == 1) && ! diff(enclosed, slices).empty())
+            throw Slic3r::SlicingError(Slic3r::format(L("The prime tower is not inside the object at %1% mm. The object has to enclose it with at least %2% mm "
+                                                        "of wall on every layer from %3% to %4% mm: move the prime tower or make it narrower."),
+                                                      layer->print_z, margin, bottom_z, top_z));
+    }
     tbb::parallel_for(tbb::blocked_range<size_t>(0, m_layers.size()), [this, &pockets, &pockets_bbox, bottom_z, top_z](const tbb::blocked_range<size_t> &range) {
         for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++layer_idx) {
             m_print->throw_if_canceled();

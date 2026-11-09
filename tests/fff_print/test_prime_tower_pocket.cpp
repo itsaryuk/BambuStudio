@@ -14,7 +14,7 @@ namespace {
 // timelapse; otherwise those are per-layer colour changes to filaments 2, 3, ... in turn, timelapse off. The tower corner sits at
 // (90, 78) so the pocket stays inside the cube's 70..130 span. Set up like test_support_material_on_wipe_tower.cpp:
 // no arrange, no validate.
-void init_pocket_print(Print &print, Model &model, bool pocket, const std::vector<double> &changes = {})
+void init_pocket_print(Print &print, Model &model, bool pocket, const std::vector<double> &changes = {}, const Vec2d &tower_pos = Vec2d(90., 78.))
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_num_filaments(3);
@@ -32,8 +32,8 @@ void init_pocket_print(Print &print, Model &model, bool pocket, const std::vecto
     config.set_key_value("prime_tower_rib_wall", new ConfigOptionBool(false));
     config.set_key_value("prime_tower_width", new ConfigOptionFloat(10.));
     config.set_key_value("prime_tower_in_object", new ConfigOptionBool(pocket));
-    config.set_key_value("wipe_tower_x", new ConfigOptionFloats({90.}));
-    config.set_key_value("wipe_tower_y", new ConfigOptionFloats({78.}));
+    config.set_key_value("wipe_tower_x", new ConfigOptionFloats({tower_pos.x()}));
+    config.set_key_value("wipe_tower_y", new ConfigOptionFloats({tower_pos.y()}));
 
     TriangleMesh cube = mesh(TestMesh::cube_20x20x20);
     cube.scale(3.f);
@@ -144,6 +144,14 @@ TEST_CASE("prime_tower_in_object: per-layer colour changes stand the tower on th
         else
             require_hole_is_tower(*layer, object, tower);
     }
+}
+
+TEST_CASE("prime_tower_in_object: a tower the object does not enclose is refused", "[PrimeTowerPocket]")
+{
+    Print print;
+    Model model;
+    // Tower x 125..135 pokes out of the cube's 70..130.
+    REQUIRE_THROWS_AS(init_pocket_print(print, model, true, {10., 30.}, Vec2d(125., 78.)), Slic3r::SlicingError);
 }
 
 TEST_CASE("without prime_tower_in_object the object is left untouched", "[PrimeTowerPocket]")

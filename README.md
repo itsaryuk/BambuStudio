@@ -160,6 +160,7 @@ Says ON STEROIDS with the fork's version under the title, and a rotating quip.
 - Lazy z-hop after custom G-code travelled at layer height before lifting.
 - Per-filament variant options (temperatures, retraction, max volumetric speed, z-hop, wipe, cooling minimum speed) read the wrong row on multi-nozzle machines; infill combining used the wrong nozzle diameter.
 - A bare `M1020` line crashed the G-code processor.
+- G-code path conflict check: objects whose mesh is not centred were checked at the wrong position, and every extrusion stack was assumed to start at the bed.
 - Data races in volume intersection and tree support generation.
 - Int128 high word on Windows ARM64 used an unsigned multiply, which could flip orientation tests.
 

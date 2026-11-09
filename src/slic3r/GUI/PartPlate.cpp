@@ -2378,6 +2378,8 @@ Vec3d PartPlate::estimate_wipe_tower_size(const DynamicPrintConfig & config, con
     double extra_spacing     = config.option("prime_tower_infill_gap")->getFloat() / 100.;
     const ConfigOptionBool* use_rib_wall_opt = config.option<ConfigOptionBool>("prime_tower_rib_wall");
     bool use_rib_wall = use_rib_wall_opt ? use_rib_wall_opt->value: true;
+    if (const ConfigOptionBool *in_object = config.option<ConfigOptionBool>("prime_tower_in_object"); in_object && in_object->value)
+        use_rib_wall = false; // inside an object the tower is a plain box
     double rib_width = config.option("prime_tower_rib_width")->getFloat();
 
     double filament_change_volume=0.;
