@@ -1743,6 +1743,11 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
                 // There is no change in Tool Changes stored in custom_gcode_per_print_z, therefore there is no need to update Tool Ordering.
                 this->invalidate_step(psGCodeExport));
             m_model.plates_custom_gcodes[m_model.curr_plate_index] = model.get_curr_plate_custom_gcodes();
+            // A tower printed inside the objects spans exactly the colour changes (Print::wipe_tower_pocket_z_range),
+            // so the carved slices have to follow them too.
+            if (tool_changes_differ && m_config.prime_tower_in_object.value)
+                for (PrintObject *object : m_objects)
+                    update_apply_status(object->invalidate_step(posSlice));
         }
         if (model_object_list_equal(m_model, model)) {
             // The object list did not change.

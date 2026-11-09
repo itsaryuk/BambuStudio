@@ -220,6 +220,9 @@ public:
     Polygon generate_rib_polygon(const box_coordinates &wt_box);
     float get_depth() const { return m_wipe_tower_depth; }
     float get_brim_width() const { return m_wipe_tower_brim_width_real; }
+    // Tower printed inside an object: it fills exactly `depth` (the shaft carved at slice time) on every layer,
+    // the object's walls hold it, so no brim and no rib wall, and no stability minimum from its height.
+    void  set_in_object(float depth) { m_in_object_depth = depth; m_wipe_tower_brim_width = 0.f; m_use_rib_wall = false; }
     BoundingBoxf get_bbx() const {
         if (m_outer_wall.empty()) return BoundingBoxf({Vec2d(0,0)});
         BoundingBox  box = get_extents(m_outer_wall.begin()->second);
@@ -807,6 +810,9 @@ private:
     std::vector<std::vector<Vec2f>> m_wall_skip_points;
     std::map<float,Polylines> m_outer_wall;
     std::vector<double>        m_printable_height;
+    float m_in_object_depth = 0.f;
+    // Depth the tower is stretched to when its tool changes alone need less.
+    float min_depth() const { return m_in_object_depth > 0.f ? m_in_object_depth - m_perimeter_width : get_limit_depth_by_height(m_wipe_tower_height); }
     bool is_first_layer() const { return is_first_layer_for_slab(m_layer_height); }
     // Whether an extrusion of slab_height topping out at the current Z sits on the bed. A merged slab
     // printed above the tower's first layer still lands on the bed when it spans down to it.

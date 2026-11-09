@@ -470,7 +470,7 @@ void ToolOrdering::sort_and_build_data(const Print& print, unsigned int first_ex
 
     this->collect_extruder_statistics(prime_multi_material);
 
-    this->fill_wipe_tower_partitions(print.config(), object_bottom_z, max_layer_height);
+    this->fill_wipe_tower_partitions(print.config(), object_bottom_z, max_layer_height, print.wipe_tower_pocket_z_range().first);
 
     this->calc_most_used_extruder(print.config());
 }
@@ -490,7 +490,8 @@ void ToolOrdering::sort_and_build_data(const PrintObject& object , unsigned int 
 
     this->collect_extruder_statistics(prime_multi_material);
 
-    this->fill_wipe_tower_partitions(object.print()->config(), object.layers().front()->print_z - object.layers().front()->height, max_layer_height);
+    this->fill_wipe_tower_partitions(object.print()->config(), object.layers().front()->print_z - object.layers().front()->height, max_layer_height,
+                                     object.print()->wipe_tower_pocket_z_range().first);
 
     this->calc_most_used_extruder(object.print()->config());
 }
@@ -1205,7 +1206,7 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
 }
 
 
-void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_t object_bottom_z, coordf_t max_layer_height)
+void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_t object_bottom_z, coordf_t max_layer_height, coordf_t tower_bottom_z)
 {
     if (m_layer_tools.empty())
         return;
@@ -1225,6 +1226,12 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
     // Propagate the wipe tower partitions down to support the upper partitions by the lower partitions.
     for (int i = int(m_layer_tools.size()) - 2; i >= 0; -- i)
         m_layer_tools[i].wipe_tower_partitions = std::max(m_layer_tools[i + 1].wipe_tower_partitions, m_layer_tools[i].wipe_tower_partitions);
+
+    // A tower printed inside an object (prime_tower_in_object) stands on the object below the first change
+    // (Print::wipe_tower_pocket_z_range), so the layers under it support nothing and get no tower.
+    for (LayerTools &lt : m_layer_tools)
+        if (lt.print_z < tower_bottom_z - EPSILON)
+            lt.wipe_tower_partitions = 0;
 
 
     int wrapping_layer_nums = config.wrapping_detection_layers;
@@ -1382,13 +1389,22 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
             }
     }
 
+    // In an object the tower exists only where a change still has to be supported: the continuity passes above
+    // would otherwise carry it down to the bed and up to the top.
+    if (tower_bottom_z > 0.)
+        for (LayerTools &lt : m_layer_tools)
+            if (lt.wipe_tower_partitions == 0)
+                lt.has_wipe_tower = false;
+
     // Calculate the wipe_tower_layer_height values.
     coordf_t wipe_tower_print_z_last = 0.;
     for (LayerTools &lt : m_layer_tools)
         if (lt.has_wipe_tower) {
             lt.wipe_tower_layer_height = lt.print_z - wipe_tower_print_z_last;
             wipe_tower_print_z_last = lt.print_z;
-        }
+        } else if (lt.print_z < tower_bottom_z - EPSILON)
+            // The object is the tower's base, so its first layer is one layer thick.
+            wipe_tower_print_z_last = lt.print_z;
 }
 
 void ToolOrdering::seed_first_tower_layer(unsigned int filament)

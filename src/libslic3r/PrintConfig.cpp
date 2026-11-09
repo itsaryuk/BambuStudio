@@ -6914,6 +6914,14 @@ void PrintConfigDef::init_fff_params()
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("prime_tower_in_object", coBool);
+    def->label = L("Hide inside objects");
+    def->tooltip = L("Print the prime tower inside an object when the plate has no free space for it. Between the first "
+                     "and the last filament change the tower replaces the object's material under its footprint; it stands "
+                     "on the object itself, has no brim, and the object closes over it above the last change.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("prime_tower_enable_framework", coBool);
     def->label = L("Internal ribs");
     def->tooltip = L("Enable internal ribs to increase the stability of the prime tower.");

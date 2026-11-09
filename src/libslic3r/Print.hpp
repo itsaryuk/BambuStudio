@@ -629,6 +629,7 @@ private:
     std::unordered_map<int, std::unordered_map<int,double>> calc_estimated_filament_print_time() const;
 
     void slice_volumes(long long *region_split_ms_out = nullptr, long long *mm_segment_ms_out = nullptr);
+    void carve_wipe_tower_pocket();
     //BBS
     ExPolygons _shrink_contour_holes(double contour_delta, double hole_delta, const ExPolygons& polys) const;
     // BBS
@@ -728,6 +729,7 @@ struct FakeWipeTower
     float brim_width;
     Vec2d plate_origin;
     Vec2f rib_offset{0.f,0.f};
+    float first_layer_height = 0.f; // of the first tower layer; a tower inside an object (prime_tower_in_object) does not start at the bed
     std::map<float , Polylines> outer_wall; //wipe tower's true outer wall and brim
 
     void set_fake_extrusion_data(Vec2f p, float w, float h, float lh, float d, float bd, Vec2d o)
@@ -1162,6 +1164,8 @@ public:
 
     // Return 4 wipe tower corners in the world coordinates (shifted and rotated), including the wipe tower brim.
     std::vector<Point>  first_layer_wipe_tower_corners(bool check_wipe_tower_existance=true) const;
+    Polygon             wipe_tower_pocket_footprint() const;
+    std::pair<double, double> wipe_tower_pocket_z_range() const;
     //OrcaSlicer
     CalibMode &         calib_mode() { return m_calib_params.mode; }
     const CalibMode&    calib_mode() const { return m_calib_params.mode; }

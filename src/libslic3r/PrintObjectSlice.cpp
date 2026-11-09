@@ -1076,6 +1076,42 @@ void groupingVolumesForBrim(PrintObject* object, LayerPtrs& layers, int firstLay
     reGroupingLayerPolygons(object->firstLayerObjGroupsMod(), layers.front()->lslices, scaled_resolution);
 }
 
+// prime_tower_in_object: cut the tower's footprint out of the layers the tower occupies, so the tower prints
+// inside the object instead of needing free plate space. The object below the first change becomes its base
+// (top shells grow there on their own) and the object closes over it above the last change. Slices are shared between instances, so the shaft
+// is cut into every instance of an object that any instance of overlaps.
+void PrintObject::carve_wipe_tower_pocket()
+{
+    const Polygon footprint = m_print->wipe_tower_pocket_footprint();
+    if (footprint.empty())
+        return;
+    const auto [bottom_z, top_z] = m_print->wipe_tower_pocket_z_range();
+    Polygons pockets;
+    for (const PrintInstance &instance : m_instances) {
+        Polygon pocket = footprint;
+        pocket.translate(m_center_offset - instance.shift); // bed frame -> object slice frame
+        pockets.emplace_back(std::move(pocket));
+    }
+    const BoundingBox pockets_bbox = get_extents(pockets);
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, m_layers.size()), [this, &pockets, &pockets_bbox, bottom_z, top_z](const tbb::blocked_range<size_t> &range) {
+        for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++layer_idx) {
+            m_print->throw_if_canceled();
+            Layer &layer = *m_layers[layer_idx];
+            if (layer.print_z < bottom_z - EPSILON || layer.print_z > top_z + EPSILON)
+                continue;
+            bool   cut   = false;
+            for (LayerRegion *layerm : layer.regions()) {
+                if (layerm->slices.empty() || ! pockets_bbox.overlap(get_extents(layerm->slices.surfaces)))
+                    continue;
+                layerm->slices.set(diff_ex(to_expolygons(layerm->slices.surfaces), pockets), stInternal);
+                cut = true;
+            }
+            if (cut)
+                layer.make_slices();
+        }
+    });
+}
+
 // Called by make_perimeters()
 // 1) Decides Z positions of the layers,
 // 2) Initializes layers and their regions
@@ -1110,6 +1146,7 @@ void PrintObject::slice()
     m_layers = new_layers(this, generate_object_layers(m_slicing_params, layer_height_profile, m_config.precise_z_height.value));
     this->slice_volumes(&region_split_time, &mm_segment_time);
     m_print->throw_if_canceled();
+    this->carve_wipe_tower_pocket();
     int firstLayerReplacedBy = 0;
 
 #if 1

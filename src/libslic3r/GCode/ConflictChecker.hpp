@@ -62,7 +62,11 @@ public:
     Point           _offset;
 
 public:
-    LinesBucket(ExtrusionLayers &&paths, const void* id, Point offset) : _piles(paths), _id(id), _offset(offset) {}
+    LinesBucket(ExtrusionLayers &&paths, const void* id, Point offset) : _piles(paths), _id(id), _offset(offset)
+    {
+        // A prime tower inside an object (prime_tower_in_object) starts above the bed.
+        if (!_piles.empty()) _curBottomZ = _piles.front().bottom_z;
+    }
     LinesBucket(LinesBucket &&) = default;
 
     std::pair<int, int> curRange() const

@@ -84,8 +84,12 @@ bool Print::has_tpu_filament() const
 
 // Called by Print::apply().
 // This method only accepts PrintConfig option keys.
-bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* new_config */, const std::vector<t_config_option_key> &opt_keys)
+bool Print::invalidate_state_by_config_options(const ConfigOptionResolver &new_config, const std::vector<t_config_option_key> &opt_keys)
 {
+    // The prime tower pocket is carved into the object slices, so with it on (before or after this change)
+    // anything that moves or resizes the tower has to reslice the objects too.
+    const bool pocket_carved = m_config.prime_tower_in_object.value ||
+        (new_config.option("prime_tower_in_object") && new_config.option("prime_tower_in_object")->getBool());
     if (opt_keys.empty())
         return false;
 
@@ -249,6 +253,11 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             steps.emplace_back(psGCodeExport);
         } else if (steps_ignore.find(opt_key) != steps_ignore.end()) {
             // These steps have no influence on the G-code whatsoever. Just ignore them.
+        } else if (opt_key == "prime_tower_in_object"
+            || (pocket_carved && (opt_key.rfind("prime_tower_", 0) == 0 || opt_key.rfind("wipe_tower_", 0) == 0
+                                  || opt_key == "enable_prime_tower" || opt_key == "filament_prime_volume" || opt_key == "prime_volume_mode"
+                                  || opt_key == "timelapse_type" || opt_key == "enable_wrapping_detection"))) {
+            osteps.emplace_back(posSlice);
         } else if (
                opt_key == "skirt_loops"
             || opt_key == "skirt_height"
@@ -2825,7 +2834,7 @@ void Print::process(std::unordered_map<std::string, long long>* slice_time, bool
 
         m_conflict_result = conflictRes;
         if (conflictRes.has_value()) {
-            BOOST_LOG_TRIVIAL(error) << boost::format("gcode path conflicts found between %1% and %2%")%conflictRes.value()._objName1 %conflictRes.value()._objName2;
+            BOOST_LOG_TRIVIAL(error) << boost::format("gcode path conflicts found between %1% and %2% at z %3%")%conflictRes.value()._objName1 %conflictRes.value()._objName2 %conflictRes.value()._height;
         }
     }
 
@@ -3702,6 +3711,29 @@ const WipeTowerData& Print::wipe_tower_data(size_t filaments_cnt) const
 
 
     if (! is_step_done(psWipeTower) && filaments_cnt !=0) {
+        if (m_config.prime_tower_in_object.value) {
+            // The shaft the tower prints in is sized from this estimate and the tower is stretched to fill it, so it
+            // has to be an upper bound of the planned depth: nominal lines on the inner width, rounded up, plus the
+            // walls. With only per-layer colour changes a layer holds one change, whatever the filament count.
+            if (wipe_tower_pocket_z_range().first > 0.)
+                filaments_cnt = std::min<size_t>(filaments_cnt, 2);
+            std::vector<double> filament_wipe_volume = m_config.filament_prime_volume.values;
+            if (m_config.prime_volume_mode == pvmSaving)
+                for (auto &v : filament_wipe_volume)
+                    v = 15.f;
+            const double wipe_volume = get_max_element(filament_wipe_volume);
+            const double line_width  = get_max_element(m_config.nozzle_diameter.values);
+            const double width       = m_config.prime_tower_width.value;
+            double       volume      = wipe_volume * std::max<size_t>(1, filaments_cnt - 1);
+            if (m_config.nozzle_diameter.values.size() == 2)
+                volume += filament_change_volume * (int) (filaments_cnt / 2);
+            // ponytail: 1.2 covers the planner's per-line ceil and block gaps; the real tower is checked against it.
+            const double depth = std::ceil(volume / (layer_height * line_width) / std::max(line_width, width - 2. * line_width)) *
+                                     line_width * extra_spacing * 1.2 + 3. * line_width;
+            const_cast<Print *>(this)->m_wipe_tower_data.depth      = depth;
+            const_cast<Print *>(this)->m_wipe_tower_data.brim_width = 0.;
+            return m_wipe_tower_data;
+        }
         std::vector<double> filament_wipe_volume = m_config.filament_prime_volume.values;
         if (m_config.prime_volume_mode == pvmSaving) {
             for (auto& v : filament_wipe_volume)
@@ -3927,7 +3959,8 @@ static Polygon print_instance_hull(const PrintObject &object, const PrintInstanc
 // Before psWipeTower has run there is no tower geometry at all, so this falls back to the same
 // estimate the plater builds its preview box from. Answering while the user is still arranging the
 // plate is the whole point of the pre-slice check, and an estimate is all that can be had then.
-static Polygon estimated_wipe_tower_footprint(const Print &print)
+static Polygon estimated_wipe_tower_footprint(const Print &print, double (*padding_fn)(const PrintConfig &, double) = compacted_tower_footprint_padding,
+                                              bool use_generated_box = true)
 {
     const PrintConfig &config       = print.config();
     const size_t       filaments_cnt = print.extruders().size();
@@ -3938,7 +3971,7 @@ static Polygon estimated_wipe_tower_footprint(const Print &print)
 
     double width, depth, brim;
     Vec2d  local_min;
-    if (wtd.bbx.size().x() > EPSILON && wtd.bbx.size().y() > EPSILON) {
+    if (use_generated_box && wtd.bbx.size().x() > EPSILON && wtd.bbx.size().y() > EPSILON) {
         // The tower has already been generated once, so use its real box (brim included) instead of
         // re-estimating. Same frame first_layer_wipe_tower_corners() works in.
         width     = wtd.bbx.size().x();
@@ -3951,12 +3984,12 @@ static Polygon estimated_wipe_tower_footprint(const Print &print)
             return Polygon();
         // PartPlate::estimate_wipe_tower_size() squares the rib tower off and the preview box the user
         // drags around is built from that, so match it here rather than keeping the nominal width.
-        width     = config.prime_tower_rib_wall.value ? depth : double(config.prime_tower_width.value);
+        width     = config.prime_tower_rib_wall.value && ! config.prime_tower_in_object.value ? depth : double(config.prime_tower_width.value);
         local_min = Vec2d::Zero();
         brim      = double(wtd.brim_width);
     }
 
-    const double padding = compacted_tower_footprint_padding(config, brim);
+    const double padding = padding_fn(config, brim);
     local_min -= Vec2d(padding, padding);
     width += 2. * padding;
     depth += 2. * padding;
@@ -3974,6 +4007,40 @@ static Polygon estimated_wipe_tower_footprint(const Print &print)
         footprint.points.emplace_back(scale_(p.x()), scale_(p.y()));
     }
     return footprint;
+}
+
+// Footprint of the prime tower when it prints inside objects (prime_tower_in_object), bed coordinates, scaled.
+// Always the config estimate, never a previously generated tower: the objects are carved before the tower exists
+// and the tower is then stretched to exactly this box (WipeTower::set_in_object). Empty when not wanted.
+Polygon Print::wipe_tower_pocket_footprint() const
+{
+    if (! m_config.prime_tower_in_object.value || ! this->has_wipe_tower())
+        return Polygon();
+    return estimated_wipe_tower_footprint(*this, [](const PrintConfig &, double) { return 0.; }, false);
+}
+
+// print_z range [first, last] of the layers the in-object tower occupies. When the only tool changes are per-layer
+// colour changes (every object prints one filament and nothing forces a tower layer everywhere) the tower stands
+// on the object below the first change and the object closes over it above the last one. Otherwise the tower runs
+// the full height from the bed.
+std::pair<double, double> Print::wipe_tower_pocket_z_range() const
+{
+    const auto full = std::make_pair(0., std::numeric_limits<double>::max());
+    if (! m_config.prime_tower_in_object.value || enable_timelapse_print() || m_config.enable_wrapping_detection.value)
+        return full;
+    const std::vector<unsigned int> fixed = expand_mixed_filaments(
+        this->extruders(false), m_config.filament_is_mixed.values, m_config.filament_mixed_components.values);
+    if (fixed.size() > 1)
+        return full;
+    double bottom = std::numeric_limits<double>::max(), top = 0.;
+    auto   it  = m_model.plates_custom_gcodes.find(m_model.curr_plate_index);
+    if (it != m_model.plates_custom_gcodes.end())
+        for (const CustomGCode::Item &item : it->second.gcodes)
+            if (item.type == CustomGCode::Type::ToolChange) {
+                bottom = std::min(bottom, item.print_z);
+                top    = std::max(top, item.print_z);
+            }
+    return bottom <= top ? std::make_pair(bottom, top) : std::make_pair(0., 0.);
 }
 
 // Pre-slice counterpart of validate_compacted_wipe_tower_clearance(). It applies the very same
@@ -4217,6 +4284,11 @@ void Print::_make_wipe_tower()
     WipeTower wipe_tower(m_config, m_plate_index, m_origin, m_wipe_tower_data.tool_ordering.first_extruder(),
                          m_wipe_tower_data.tool_ordering.empty() ? 0.f : m_wipe_tower_data.tool_ordering.back().print_z, m_wipe_tower_data.tool_ordering.all_extruders());
     wipe_tower.set_foundation_required(foundation_required);
+    // Inside an object the tower fills the shaft carved at slice time: same estimate, wipe_tower_data() has just
+    // recomputed its depth through wipe_tower_pocket_footprint().
+    const double pocket_depth = this->wipe_tower_pocket_footprint().empty() ? 0. : m_wipe_tower_data.depth;
+    if (pocket_depth > 0.)
+        wipe_tower.set_in_object(float(pocket_depth));
     wipe_tower.set_first_layer_flow_ratio(m_default_region_config.initial_layer_flow_ratio);
     wipe_tower.set_has_tpu_filament(this->has_tpu_filament());
     wipe_tower.set_multi_diameter_print(this->uses_multiple_nozzle_diameters());
@@ -4364,6 +4436,10 @@ void Print::_make_wipe_tower()
                     [](const std::vector<WipeTower::ToolChangeResult> &layer) { return layer.empty(); }))
         m_wipe_tower_data.tool_changes.clear();
     m_wipe_tower_data.depth = wipe_tower.get_depth();
+    if (pocket_depth > 0. && m_wipe_tower_data.depth > pocket_depth + 0.05)
+        throw Slic3r::SlicingError(Slic3r::format(L("The prime tower needs %1% mm of depth but the shaft carved for it in the object is %2% mm deep. "
+                                                    "Lower the prime volume or widen the prime tower."),
+                                                  m_wipe_tower_data.depth, pocket_depth));
     m_wipe_tower_data.brim_width = wipe_tower.get_brim_width();
     m_wipe_tower_data.bbx = wipe_tower.get_bbx();
     m_wipe_tower_data.rib_offset = wipe_tower.get_rib_offset();
@@ -4400,6 +4476,12 @@ void Print::_make_wipe_tower()
                                               m_wipe_tower_data.depth,
                                               m_wipe_tower_data.brim_width, {scale_(origin.x()), scale_(origin.y())});
     m_fake_wipe_tower.outer_wall = wipe_tower.get_outer_wall();
+    m_fake_wipe_tower.first_layer_height = 0.f;
+    for (const LayerTools &lt : m_wipe_tower_data.tool_ordering.layer_tools())
+        if (lt.has_wipe_tower) {
+            m_fake_wipe_tower.first_layer_height = float(lt.wipe_tower_layer_height);
+            break;
+        }
 }
 
 // Generate a recommended G-code output file name based on the format template, default extension, and template parameters
@@ -5866,7 +5948,7 @@ ExtrusionLayers FakeWipeTower::getTrueExtrusionLayersFromWipeTower() const
     auto pre = outer_wall.begin();
     for (auto it = outer_wall.begin(); it != outer_wall.end(); ++it) {
         if (it == outer_wall.begin())
-            layer_heights.push_back(it->first);
+            layer_heights.push_back(first_layer_height > 0.f ? first_layer_height : it->first);
         else {
             layer_heights.push_back(it->first - pre->first);
             ++pre;

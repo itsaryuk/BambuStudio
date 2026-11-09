@@ -3188,7 +3188,7 @@ void WipeTower::plan_tower()
     for (auto& info : m_plan)
         max_depth = std::max(max_depth, info.toolchanges_depth());
 
-    float min_wipe_tower_depth = WipeTower::get_limit_depth_by_height(m_wipe_tower_height);
+    float min_wipe_tower_depth = WipeTower::min_depth();
 
     {
         if (m_enable_wrapping_detection && max_depth < EPSILON)
@@ -5539,9 +5539,10 @@ void WipeTower::update_all_layer_depth(float wipe_tower_depth)
 
     // Keep every layer at the full tower depth when the outer walls must stay put for the diagonal
     // scrape (or when wrapping / smooth timelapse already needs a tower on every layer).
-    if (m_enable_wrapping_detection || m_enable_timelapse_print || keeps_outer_walls_unshrunk()) {
+    if (m_enable_wrapping_detection || m_enable_timelapse_print || keeps_outer_walls_unshrunk() || m_in_object_depth > 0.f) {
         if (is_approx(m_wipe_tower_depth, 0.f))
-            m_wipe_tower_depth = wipe_tower_depth;
+            // Inside an object the tower has to fill its shaft exactly.
+            m_wipe_tower_depth = m_in_object_depth > 0.f ? m_in_object_depth : wipe_tower_depth;
         for (WipeTowerInfo &plan_info : m_plan) {
             plan_info.depth = m_wipe_tower_depth;
         }
@@ -5778,7 +5779,7 @@ void WipeTower::calc_block_infill_gap()
         if (i == 0) block_info = high_block_info;
     }
     float max_depth = std::accumulate(block_info.begin(), block_info.end(), 0.f, [](float value, const std::pair<int,BlockInfo> &block) { return value + block.second.depth; });
-    float height_to_depth = get_limit_depth_by_height(m_wipe_tower_height);
+    float height_to_depth = min_depth();
     float height_to_spacing = max_depth > height_to_depth ? 1.f : height_to_depth / max_depth;
 
     float spacing_ratio = m_extra_spacing - 1.f;
@@ -7281,7 +7282,7 @@ void WipeTower::plan_tower_new()
     }
     //std::cout << " after square " << m_wipe_tower_width << "  depth  " << max_depth << std::endl;
 
-    float min_wipe_tower_depth = get_limit_depth_by_height(m_wipe_tower_height);
+    float min_wipe_tower_depth = min_depth();
 
     // only for get m_extra_spacing
     {

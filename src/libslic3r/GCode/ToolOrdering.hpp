@@ -9,6 +9,7 @@
 #include <map>
 #include <set>
 #include <utility>
+#include <algorithm>
 
 #include <boost/container/small_vector.hpp>
 #include "../FilamentGroup.hpp"
@@ -352,7 +353,9 @@ public:
     bool 				empty()       const { return m_layer_tools.empty(); }
     std::vector<LayerTools>& layer_tools() { return m_layer_tools; }
     const std::vector<LayerTools>          &layer_tools() const { return m_layer_tools; }
-    bool 				has_wipe_tower() const { return ! m_layer_tools.empty() && m_first_printing_extruder != (unsigned int)-1 && m_layer_tools.front().has_wipe_tower; }
+    // A tower inside an object (prime_tower_in_object) starts above the first layer, so any tower layer counts.
+    bool 				has_wipe_tower() const { return ! m_layer_tools.empty() && m_first_printing_extruder != (unsigned int)-1 &&
+                                               std::any_of(m_layer_tools.begin(), m_layer_tools.end(), [](const LayerTools &lt) { return lt.has_wipe_tower; }); }
     // Give the first tower layer a filament when nothing else prints on it, so that GCode::process_layer
     // emits the foundation planned there. Only call it once that foundation is known to be emitted, and pass
     // the filament the tower planned it with: G-code export replays that result with the layer's filament.
@@ -426,7 +429,7 @@ private:
     void                calc_most_used_extruder(const PrintConfig &config);
     void				initialize_layers(std::vector<coordf_t> &zs);
     void 				collect_extruders(const PrintObject &object, const std::vector<std::pair<double, unsigned int>> &per_layer_extruder_switches);
-    void 				fill_wipe_tower_partitions(const PrintConfig &config, coordf_t object_bottom_z, coordf_t max_layer_height);
+    void 				fill_wipe_tower_partitions(const PrintConfig &config, coordf_t object_bottom_z, coordf_t max_layer_height, coordf_t tower_bottom_z = 0.);
     void                mark_skirt_layers(const PrintConfig &config, coordf_t max_layer_height);
     void 				collect_extruder_statistics(bool prime_multi_material);
     void                reorder_extruders_for_minimum_flush_volume(bool reorder_first_layer);

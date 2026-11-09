@@ -63,3 +63,14 @@ endif()
 set_property(TARGET periodic_modifier_tests PROPERTY FOLDER "tests")
 add_test(periodic_modifier_tests periodic_modifier_tests ${CATCH_EXTRA_ARGS})
 
+
+add_executable(prime_tower_pocket_tests
+	fff_print_tests.cpp
+	test_data.cpp
+	test_data.hpp
+	test_prime_tower_pocket.cpp
+	)
+# libslic3r references Http/BBL_Encrypt/nanosvg from libslic3r_gui, so link the GUI library like the app does.
+target_link_libraries(prime_tower_pocket_tests test_common libslic3r libslic3r_gui)
+set_property(TARGET prime_tower_pocket_tests PROPERTY FOLDER "tests")
+add_test(prime_tower_pocket_tests prime_tower_pocket_tests ${CATCH_EXTRA_ARGS})

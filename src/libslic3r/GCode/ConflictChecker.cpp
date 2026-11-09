@@ -134,8 +134,10 @@ float LinesBucketQueue::getCurrBottomZ()
 LineWithIDs LinesBucketQueue::getCurLines() const
 {
     LineWithIDs lines;
+    const float cur_z = line_bucket_ptr_queue.top()->curBottomZ();
     for (const LinesBucket &bucket : line_buckets) {
-        if (bucket.valid()) {
+        // A bucket that has not started yet (a prime tower standing on an object) has nothing at this height.
+        if (bucket.valid() && !(bucket._curPileIdx == 0 && bucket.curBottomZ() > cur_z + EPSILON)) {
             LineWithIDs tmpLines = bucket.curLines();
             lines.insert(lines.end(), tmpLines.begin(), tmpLines.end());
         }
@@ -242,8 +244,10 @@ ConflictResultOpt ConflictChecker::find_inter_of_lines_in_diff_objs(PrintObjectP
     }
     for (PrintObject *obj : objs) {
         auto layers = getAllLayersExtrusionPathsFromObject(obj);
-        conflictQueue.emplace_back_bucket(std::move(layers.perimeters), obj, obj->instances().front().shift);
-        conflictQueue.emplace_back_bucket(std::move(layers.support), obj, obj->instances().front().shift);
+        // Layer paths are relative to the object's center, like everywhere else in Print.cpp (shift - center_offset()).
+        const Point to_bed = obj->instances().front().shift - obj->center_offset();
+        conflictQueue.emplace_back_bucket(std::move(layers.perimeters), obj, to_bed);
+        conflictQueue.emplace_back_bucket(std::move(layers.support), obj, to_bed);
     }
 
     std::vector<LineWithIDs> layersLines;
