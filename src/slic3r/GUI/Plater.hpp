@@ -27,6 +27,7 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PrintBase.hpp"
 #include "libslic3r/Calib.hpp"
+#include "libslic3r/Inlay.hpp"
 #include "libslic3r/FlushVolCalc.hpp"
 #include "ExtruderHelpers.hpp"
 
@@ -454,6 +455,7 @@ public:
     void calib_max_vol_speed(const Calib_Params &params);
     void calib_retraction(const Calib_Params &params);
     void calib_new_filament(int temp);
+    void add_inlay_jig(const InlayParams &params, const std::string &svg_path); // fence, pause and art for a laser engraved pocket
     void filament_tab_changed(); // the edited filament preset changed outside its tab
     void calib_VFA(const Calib_Params &params);
 

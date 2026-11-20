@@ -74,3 +74,14 @@ add_executable(prime_tower_pocket_tests
 target_link_libraries(prime_tower_pocket_tests test_common libslic3r libslic3r_gui)
 set_property(TARGET prime_tower_pocket_tests PROPERTY FOLDER "tests")
 add_test(prime_tower_pocket_tests prime_tower_pocket_tests ${CATCH_EXTRA_ARGS})
+
+
+add_executable(inlay_tests
+	fff_print_tests.cpp
+	test_data.cpp
+	test_data.hpp
+	test_inlay.cpp
+	)
+target_link_libraries(inlay_tests test_common libslic3r libslic3r_gui)
+set_property(TARGET inlay_tests PROPERTY FOLDER "tests")
+add_test(inlay_tests inlay_tests ${CATCH_EXTRA_ARGS})

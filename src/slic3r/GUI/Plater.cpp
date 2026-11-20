@@ -25546,6 +25546,42 @@ void Plater::calib_retraction(const Calib_Params &params)
     p->background_process.fff_print()->set_calib_params(params);
 }
 
+void Plater::add_inlay_jig(const InlayParams &params, const std::string &svg_path)
+{
+    auto warn = [this](const std::string &msg) { MessageDialog(this, from_u8(msg), _L("Inlay jig"), wxOK | wxICON_WARNING).ShowModal(); };
+    const ExPolygons art = inlay_art_from_svg(svg_path);
+    if (art.empty()) return warn("The SVG could not be read or has no shapes.");
+    Model       tmp;
+    InlayLayout layout;
+    if (std::string err = build_inlay_jig(tmp, params, art, layout); !err.empty()) return warn(err);
+
+    model().calib_pa_pattern.reset(nullptr);
+    if (new_project(false, false, _L("Inlay jig")) == wxID_CANCEL) return;
+    wxGetApp().mainframe->select_tab(size_t(MainFrame::tp3DEditor));
+
+    // Centre the fence on the plate, the blank sits inside its corner.
+    ModelObject *o = tmp.objects.front();
+    o->ensure_on_bed();
+    const BoundingBoxf3 plate = p->partplate_list.get_curr_plate()->get_bounding_box();
+    o->translate_instances(Vec3d(plate.center().x() - params.blank_w / 2., plate.center().y() - params.blank_d / 2., 0.));
+    p->load_model_objects(tmp.objects);
+
+    // Anything on the bed outside the fence would hold the blank up: no skirt, no draft shield, no prime tower.
+    DynamicPrintConfig &print_cfg = wxGetApp().preset_bundle->prints.get_edited_preset().config;
+    print_cfg.set_key_value("skirt_loops", new ConfigOptionInt(0));
+    print_cfg.set_key_value("draft_shield", new ConfigOptionEnum<DraftShield>(dsDisabled));
+    wxGetApp().get_tab(Preset::TYPE_PRINT)->update_dirty();
+    wxGetApp().get_tab(Preset::TYPE_PRINT)->reload_config();
+
+    CustomGCode::Info &custom = model().plates_custom_gcodes[model().curr_plate_index];
+    custom.mode               = CustomGCode::SingleExtruder;
+    custom.gcodes.clear();
+    custom.gcodes.push_back(CustomGCode::Item{layout.pause_z, CustomGCode::PausePrint, 1, "", ""});
+    MessageDialog(this, wxString::Format(_L("Slice, and the print pauses at %.3f mm. Drop the blank into the corner of the fence (the corner is the origin of the engraving), "
+                                            "then resume. The jig turned skirt and draft shield off in the process preset. Studio will warn about a floating cantilever: that is the inlay, it is meant to float."), layout.pause_z),
+                  _L("Inlay jig"), wxOK | wxICON_INFORMATION).ShowModal();
+}
+
 void Plater::filament_tab_changed()
 {
     wxGetApp().get_tab(Preset::TYPE_FILAMENT)->reload_config();

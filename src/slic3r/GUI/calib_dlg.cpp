@@ -885,4 +885,95 @@ void NewFilament_Wizard_Dlg::apply()
     EndModal(wxID_OK);
 }
 
+
+static double inlay_cfg(const std::string &key, double def)
+{
+    const std::string v = wxGetApp().app_config->get("inlay", key);
+    return v.empty() ? def : std::stod(v);
+}
+
+InlayJig_Dlg::InlayJig_Dlg(wxWindow *parent, Plater *plater)
+    : DPIDialog(parent, wxID_ANY, _L("Inlay jig"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE), m_plater(plater)
+{
+    auto *top = new wxBoxSizer(wxVERTICAL);
+    auto  text = [&](const wxString &t) {
+        auto *l = new wxStaticText(this, wxID_ANY, t);
+        l->Wrap(FromDIP(520));
+        top->Add(l, 0, wxLEFT | wxRIGHT | wxTOP, FromDIP(10));
+        return l;
+    };
+    auto row = [&](const wxString &label, wxWindow *w) {
+        auto *h = new wxBoxSizer(wxHORIZONTAL);
+        h->Add(new wxStaticText(this, wxID_ANY, label), 1, wxALIGN_CENTER_VERTICAL);
+        h->Add(w, 0, wxLEFT, FromDIP(10));
+        top->Add(h, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(10));
+    };
+    auto spin = [&](const wxString &label, const char *key, double def, double lo, double hi, double inc, int digits = 2) {
+        auto *s = new wxSpinCtrlDouble(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, lo, hi, inlay_cfg(key, def), inc);
+        s->SetDigits(digits);
+        s->Bind(wxEVT_SPINCTRLDOUBLE, [this](wxCommandEvent &) { update_result(); });
+        row(label, s);
+        return s;
+    };
+
+    text(_L("The fence prints on the bare bed, the printer pauses, you drop the blank into the corner of the fence, and the art prints in one layer into the engraved pocket. "
+            "Engrave the same SVG with its centre on the blank's centre (plus the offset below), measured from the blank's lower left corner."));
+    m_svg = new wxFilePickerCtrl(this, wxID_ANY, wxEmptyString, _L("Choose the SVG"), "*.svg", wxDefaultPosition, wxSize(FromDIP(260), -1), wxFLP_OPEN | wxFLP_FILE_MUST_EXIST | wxFLP_USE_TEXTCTRL);
+    m_svg->SetPath(from_u8(wxGetApp().app_config->get("inlay", "svg")));
+    row(_L("SVG"), m_svg);
+    m_w     = spin(_L("Blank width (mm)"), "w", 100., 10., 300., 1., 1);
+    m_d     = spin(_L("Blank depth (mm)"), "d", 100., 10., 300., 1., 1);
+    m_h     = spin(_L("Blank thickness, measured (mm)"), "h", 3., 1.5, 30., 0.05);
+    m_lh    = spin(_L("Layer height (mm)"), "lh", 0.2, 0.08, 0.4, 0.02);
+    m_depth = spin(_L("Engraved depth (mm), at least 0.05 under the layer height"), "depth", 0.1, 0.02, 0.35, 0.01);
+    m_scale = spin(_L("SVG scale (%)"), "scale", 100., 1., 1000., 1., 1);
+    m_ox    = spin(_L("Art offset from the blank's centre, x (mm)"), "ox", 0., -150., 150., 0.5, 1);
+    m_oy    = spin(_L("Art offset from the blank's centre, y (mm)"), "oy", 0., -150., 150., 0.5, 1);
+    m_result = text("");
+
+    auto *build = new wxButton(this, wxID_ANY, _L("Build jig"));
+    build->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) {
+        AppConfig *ac = wxGetApp().app_config;
+        ac->set("inlay", "svg", into_u8(m_svg->GetPath()));
+        for (auto &[key, ctrl] : std::vector<std::pair<const char *, wxSpinCtrlDouble *>>{{"w", m_w}, {"d", m_d}, {"h", m_h}, {"lh", m_lh}, {"depth", m_depth}, {"scale", m_scale}, {"ox", m_ox}, {"oy", m_oy}})
+            ac->set("inlay", key, float_to_string_decimal_point(ctrl->GetValue(), 3));
+        const InlayParams p   = params();
+        const std::string svg = into_u8(m_svg->GetPath());
+        EndModal(wxID_OK);
+        Plater *plater = m_plater;
+        wxGetApp().mainframe->CallAfter([plater, p, svg]() { plater->add_inlay_jig(p, svg); });
+    });
+    top->Add(build, 0, wxLEFT | wxTOP, FromDIP(10));
+    top->AddSpacer(FromDIP(10));
+    SetSizerAndFit(top);
+    CentreOnParent();
+    update_result();
+}
+
+InlayParams InlayJig_Dlg::params() const
+{
+    InlayParams p;
+    p.blank_w      = m_w->GetValue();
+    p.blank_d      = m_d->GetValue();
+    p.blank_h      = m_h->GetValue();
+    p.layer_height = m_lh->GetValue();
+    p.depth        = m_depth->GetValue();
+    p.scale        = m_scale->GetValue() / 100.;
+    p.offset       = Vec2d(m_ox->GetValue(), m_oy->GetValue());
+    p.first_layer  = wxGetApp().preset_bundle->full_config().opt_float("initial_layer_print_height");
+    return p;
+}
+
+void InlayJig_Dlg::update_result()
+{
+    InlayLayout l;
+    const std::string err = inlay_layout(params(), l);
+    m_result->SetLabel(!err.empty() ? from_u8(err) :
+        wxString::Format(_L("Layer height %.3f mm. Engrave %.3f mm deep, then the print stands %.3f mm above the wood: scrape it flush. The pause comes before the layer at %.3f mm."),
+                         l.layer_height, l.depth, l.proud, l.pause_z));
+    m_result->Wrap(FromDIP(520));
+    Layout();
+    Fit();
+}
+
 }} // namespace Slic3r::GUI

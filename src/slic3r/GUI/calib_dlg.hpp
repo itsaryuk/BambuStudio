@@ -16,6 +16,8 @@
 #include <wx/spinctrl.h>
 #include <wx/choice.h>
 #include "libslic3r/Calib.hpp"
+#include "libslic3r/Inlay.hpp"
+#include <wx/filepicker.h>
 
 namespace Slic3r { namespace GUI {
 
@@ -145,6 +147,24 @@ private:
     wxSpinCtrlDouble *m_retract_h{nullptr};
     wxChoice         *m_mvs{nullptr};
     wxStaticText     *m_result{nullptr};
+};
+
+
+// Print into a laser engraved pocket: an L shaped fence, a pause to drop the blank in, then the art in one layer.
+class InlayJig_Dlg : public DPIDialog
+{
+public:
+    InlayJig_Dlg(wxWindow *parent, Plater *plater);
+    void on_dpi_changed(const wxRect &suggested_rect) override {}
+
+private:
+    Plater             *m_plater;
+    wxFilePickerCtrl   *m_svg{nullptr};
+    wxSpinCtrlDouble   *m_w{nullptr}, *m_d{nullptr}, *m_h{nullptr}, *m_lh{nullptr}, *m_depth{nullptr};
+    wxSpinCtrlDouble   *m_scale{nullptr}, *m_ox{nullptr}, *m_oy{nullptr};
+    wxStaticText       *m_result{nullptr};
+    InlayParams         params() const;
+    void                update_result();
 };
 
 }} // namespace Slic3r::GUI

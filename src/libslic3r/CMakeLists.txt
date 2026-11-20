@@ -62,6 +62,8 @@ set(lisbslic3r_sources
     BuildVolume.cpp
     BuildVolume.hpp
 	Calib.cpp
+	Inlay.cpp
+	Inlay.hpp
     Calib.hpp
     Circle.cpp
     Circle.hpp
