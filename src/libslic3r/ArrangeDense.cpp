@@ -157,11 +157,13 @@ struct Grid
         }
         return -1;
     }
-    // Lowest, then leftmost position whose right edge stays within xlimit.
-    bool find(const Mask &m, int xlimit, int &ox, int &oy) const
+    // Lowest, then leftmost position whose right edge stays within xlimit,
+    // at least `margin` cells away from every edge of the grid.
+    bool find(const Mask &m, int xlimit, int &ox, int &oy, int margin = 0) const
     {
-        for (int y = 0; y + m.h <= h; ++y)
-            for (int x = 0; x + m.w <= xlimit;) {
+        xlimit = std::min(xlimit, w - margin);
+        for (int y = margin; y + m.h <= h - margin; ++y)
+            for (int x = margin; x + m.w <= xlimit;) {
                 const int t = test(m, x, y);
                 if (t < 0) { ox = x; oy = y; return true; }
                 x = t;
@@ -298,6 +300,9 @@ bool arrange_dense(ArrangePolygons &items, const ArrangePolygons &fixed, const P
     // Masks, shared between identical items.
     std::vector<Mask>             masks;
     std::vector<std::vector<int>> item_masks(items.size());
+    // A prime tower among the items keeps its orientation and stays WIPE_TOWER_MARGIN
+    // away from the bed edge, or the GUI pulls it back (wipe_tower_legal_corner_range).
+    std::vector<int>              item_margin(items.size(), 0);
     std::map<std::string, int>    mask_index;
     for (size_t i = 0; i < items.size(); ++i) {
         if (stop()) return false;
@@ -310,7 +315,9 @@ bool arrange_dense(ArrangePolygons &items, const ArrangePolygons &fixed, const P
             for (const Polygon &hole : e.holes) key.append(reinterpret_cast<const char *>(hole.points.data()), hole.points.size() * sizeof(Point));
             key.push_back('|');
         }
-        std::vector<double> angles = candidate_angles(outline, params);
+        std::vector<double> angles = ap.is_wipe_tower ? std::vector<double>{0.} : candidate_angles(outline, params);
+        if (ap.is_wipe_tower)
+            item_margin[i] = std::max(0, int(std::ceil(double(scaled<coord_t>(WIPE_TOWER_MARGIN) - infl) / c)));
         auto add = [&](double a) {
             std::string k = key;
             k.append(reinterpret_cast<const char *>(&a), sizeof(a));
@@ -323,7 +330,7 @@ bool arrange_dense(ArrangePolygons &items, const ArrangePolygons &fixed, const P
         };
         for (double a : angles) add(a);
         // too big as it is: let it turn to whatever fits, like the old arrange did
-        if (std::none_of(item_masks[i].begin(), item_masks[i].end(), [&](int m) { return masks[m].w <= W && masks[m].h <= H; })) {
+        if (!ap.is_wipe_tower && std::none_of(item_masks[i].begin(), item_masks[i].end(), [&](int m) { return masks[m].w <= W && masks[m].h <= H; })) {
             double rw, rh;
             const double r = min_area_angle(outline, rw, rh);
             for (int k = 0; k < 4; ++k) add(r + k * PI / 2);
@@ -378,7 +385,7 @@ bool arrange_dense(ArrangePolygons &items, const ArrangePolygons &fixed, const P
                     for (int mi : item_masks[idx]) {
                         const Mask &m = masks[mi];
                         int x, y;
-                        if (m.w > (b == 0 ? xlimit : W) || m.h > H || !g.find(m, b == 0 ? xlimit : W, x, y)) continue;
+                        if (m.w > (b == 0 ? xlimit : W) || m.h > H || !g.find(m, b == 0 ? xlimit : W, x, y, item_margin[idx])) continue;
                         const long long key = top_key ? (y + m.h) * K + (x + m.w) : y * K + x;
                         if (key < best) { best = key; p = {int(b), x, y, mi, rank}; via_relaxed = pass == 1; }
                     }
@@ -494,8 +501,13 @@ bool arrange_dense(ArrangePolygons &items, const ArrangePolygons &fixed, const P
                 const double d = std::hypot(dx - tx, dy - ty);
                 if (d >= best_d) continue;
                 bool ok = true;
-                for (const Placement &p : chosen.at)
-                    if (p.bin == b && obstacles.test(masks[p.mask], p.x + tx, p.y + ty) >= 0) { ok = false; break; }
+                for (size_t k = 0; k < n && ok; ++k) {
+                    const Placement &p = chosen.at[k];
+                    if (p.bin != b) continue;
+                    const Mask &m = masks[p.mask];
+                    const int   x = p.x + tx, y = p.y + ty, mg = item_margin[k];
+                    ok = x >= mg && y >= mg && x + m.w <= W - mg && y + m.h <= H - mg && obstacles.test(m, x, y) < 0;
+                }
                 if (ok) { best_d = d; sx = tx; sy = ty; }
             }
         for (Placement &p : chosen.at)

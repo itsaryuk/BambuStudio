@@ -270,32 +270,49 @@ void FillBedJob::process()
     bool dense_done = false;
     if (!params.is_seq_print) {
         // Dense fill: copies nest into each other and around everything already on the plate.
-        // The originals stay where they are, as obstacles in plate-0 local coordinates.
+        // The originals on this plate and its prime tower are packed along with the copies, so
+        // nothing left where it happened to stand wastes plate. Other objects stay as obstacles.
+        // Everything is in plate-0 local coordinates.
         PartPlateList &plist   = m_plater->get_partplate_list();
         const int      cur     = plist.get_curr_plate_index();
         const int      cols    = plist.get_plate_cols();
         const coord_t  dx      = bed_stride_x(m_plater) * (cur % cols);
         const coord_t  dy      = bed_stride_y(m_plater) * (cur / cols);
         const BoundingBox bed_bb = get_extents(m_bedpts);
-        ArrangePolygons fixed  = m_unselected;
-        ArrangePolygons copies;
-        for (ArrangePolygon ap : m_selected) {
-            if (ap.priority == 0) { copies.emplace_back(std::move(ap)); continue; }
-            ap.translation(X) -= dx;
-            ap.translation(Y) += dy;
-            ap.bed_idx = 0;
-            if (bed_bb.overlap(ap.transformed_poly().contour.bounding_box()))
-                fixed.emplace_back(std::move(ap));
-        }
-        // out of time (or stopped): the grid / NFP fill below takes over
-        if (arrangement::arrange_dense(copies, fixed, m_bedpts, params)) {
+        // 1: packed, 0: out of time (or stopped), -1: an original or the tower found no place
+        auto pack = [&](bool move_all) {
+            ArrangePolygons fixed, items;
+            for (ArrangePolygon ap : m_unselected) {
+                const bool tower = move_all && ap.is_wipe_tower && ap.bed_idx == 0;
+                if (tower) ap.setter = nullptr; // finalize writes its position; the setter points at a dead WipeTowerInfo
+                (tower ? items : fixed).emplace_back(std::move(ap));
+            }
+            for (ArrangePolygon ap : m_selected) {
+                if (ap.priority == 0) { items.emplace_back(std::move(ap)); continue; }
+                ap.translation(X) -= dx;
+                ap.translation(Y) += dy;
+                ap.bed_idx = 0;
+                // instances on other plates are neither moved nor in the way
+                if (bed_bb.overlap(ap.transformed_poly().contour.bounding_box()))
+                    (move_all ? items : fixed).emplace_back(std::move(ap));
+            }
+            if (!arrangement::arrange_dense(items, fixed, m_bedpts, params)) return 0;
+            // priority > 0 are the originals and the tower: packed first, so they only miss the
+            // plate when the obstacles leave them no legal spot. Left behind they would end up under the copies.
+            if (std::any_of(items.begin(), items.end(), [](const ArrangePolygon &ap) { return ap.priority > 0 && ap.bed_idx != 0; }))
+                return -1;
             int n = 0;
-            for (ArrangePolygon &ap : copies)
-                if (ap.bed_idx == 0) ap.itemid = ++n;
-            m_selected = std::move(copies); // finalize applies only these
-            dense_done = true;
-            BOOST_LOG_TRIVIAL(info) << "FillBedJob::process[dense]: placed " << n << " copies";
-        } else
+            for (ArrangePolygon &ap : items)
+                if (ap.priority == 0 && ap.bed_idx == 0) ap.itemid = ++n;
+            m_selected = std::move(items); // finalize applies only these
+            BOOST_LOG_TRIVIAL(info) << "FillBedJob::process[dense]: placed " << n << " copies, originals " << (move_all ? "moved" : "kept");
+            return 1;
+        };
+        int packed = pack(true);
+        if (packed < 0) packed = pack(false); // as before: only the copies move
+        dense_done = packed > 0;
+        // out of time: the grid / NFP fill below takes over
+        if (!dense_done)
             BOOST_LOG_TRIVIAL(warning) << "FillBedJob::process[dense]: gave up, using the default fill";
     }
     if (dense_done) {
@@ -453,6 +470,18 @@ void FillBedJob::finalize()
             }
             else
                 ap.bed_idx = cur_plate;
+
+            if (ap.is_wipe_tower) {
+                // The dense fill moved the prime tower; its position is plate-local, like wipe_tower_x/y.
+                DynamicConfig    &proj_cfg = wxGetApp().preset_bundle->project_config;
+                ConfigOptionFloat x(unscale<double>(ap.translation(X))), y(unscale<double>(ap.translation(Y)));
+                proj_cfg.option<ConfigOptionFloats>("wipe_tower_x", true)->set_at(&x, cur_plate, 0);
+                proj_cfg.option<ConfigOptionFloats>("wipe_tower_y", true)->set_at(&y, cur_plate, 0);
+                Model &model = m_plater->model();
+                if (cur_plate < int(model.wipe_tower.positions.size()))
+                    model.wipe_tower.positions[cur_plate] = Vec2d(x.value, y.value);
+                continue;
+            }
 
             // STUDIO-15820: 把 plate-0 局部坐标平移回 cur_plate 世界坐标，否则非 0 号盘的新副本会落到 0 号盘。
             ap.row = ap.bed_idx / plate_cols;

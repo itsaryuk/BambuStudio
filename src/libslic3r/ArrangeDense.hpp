@@ -15,6 +15,7 @@ namespace arrangement {
 // turn by 90, 180 and 270 degrees and to its minimum-area angle. Several orderings
 // are packed and the one that fits the most onto the first bed wins; when everything
 // fits, the pile is kept close to square and centred on params.align_center.
+// An item flagged is_wipe_tower is never turned and keeps WIPE_TOWER_MARGIN to the bed edge.
 //
 // Same contract as arrange(): fixed items (with bed_idx) are obstacles, results go to
 // translation / rotation / bed_idx (0 = first bed, 1.. = overflow beds, -1 = fits

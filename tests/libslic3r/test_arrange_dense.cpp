@@ -108,6 +108,31 @@ TEST_CASE("Dense arrange: fixed items are kept clear", "[ArrangeDense]")
     check_layout(items, bed(256, 256), "dense_fixed");
 }
 
+TEST_CASE("Dense arrange: a prime tower keeps its orientation and its margin to the bed edge", "[ArrangeDense]")
+{
+    const Points  bedpts = bed(180, 180);
+    ArrangeParams params;
+    params.allow_rotations = true;
+    ArrangePolygons items;
+    for (int i = 0; i < 40; ++i) items.push_back(item(shape({{0, 0}, {40, 0}, {40, 25}, {0, 25}})));
+    ArrangePolygon tower = item(shape({{0, 0}, {35, 0}, {35, 20}, {0, 20}}));
+    tower.is_wipe_tower = true;
+    ++tower.priority; // packed first, as Clone and Fill Plate hands it over
+    items.push_back(tower);
+    REQUIRE(arrange_dense(items, {}, bedpts, params));
+    check_layout(items, bedpts, "tower");
+    const ArrangePolygon &t = items.back();
+    REQUIRE(t.bed_idx == 0);
+    REQUIRE(t.rotation == 0.);
+    const BoundingBox bb = get_extents(placed(t));
+    const coord_t     m  = scaled<coord_t>(WIPE_TOWER_MARGIN);
+    REQUIRE(bb.min.x() >= m);
+    REQUIRE(bb.min.y() >= m);
+    REQUIRE(bb.max.x() <= scaled<coord_t>(180.) - m);
+    REQUIRE(bb.max.y() <= scaled<coord_t>(180.) - m);
+    REQUIRE(on_first(items) >= 15); // the plate still fills up around it
+}
+
 TEST_CASE("Dense arrange fits more than the old arrange", "[ArrangeDense]")
 {
     struct Case { std::string name; ExPolygon s; int n; };
