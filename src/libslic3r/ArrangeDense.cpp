@@ -342,7 +342,7 @@ bool arrange_dense(ArrangePolygons &items, const ArrangePolygons &fixed, const P
     const Grid other      = base_grid(1, false);
 
     auto compatible = [&](const Bin &b, const ArrangePolygon &ap) {
-        if (!b.used) return true;
+        if (!b.used || ap.is_wipe_tower) return true; // a tower serves whatever shares its plate
         std::vector<int> types(b.temp_types.begin(), b.temp_types.end());
         types.push_back(ap.filament_temp_type);
         if (!Print::is_filaments_compatible(types)) return false;
@@ -398,11 +398,13 @@ bool arrange_dense(ArrangePolygons &items, const ArrangePolygons &fixed, const P
                 bin.g.put(m, p.x, p.y);
                 if (bin.relaxed.w) bin.relaxed.put(m, p.x, p.y);
                 res.relaxed_used |= via_relaxed;
-                bin.used = true;
-                bin.temp_types.insert(ap.filament_temp_type);
-                for (const auto &[id, type] : ap.extrude_id_filament_types) {
-                    bin.extruders.insert(id);
-                    if (type == "TPU") bin.tpu.insert(id);
+                if (!ap.is_wipe_tower) { // a tower has no filaments of its own to hold the others against
+                    bin.used = true;
+                    bin.temp_types.insert(ap.filament_temp_type);
+                    for (const auto &[id, type] : ap.extrude_id_filament_types) {
+                        bin.extruders.insert(id);
+                        if (type == "TPU") bin.tpu.insert(id);
+                    }
                 }
                 res.at[idx] = p;
                 ++rank;

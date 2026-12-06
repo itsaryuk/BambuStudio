@@ -113,10 +113,12 @@ TEST_CASE("Dense arrange: a prime tower keeps its orientation and its margin to 
     const Points  bedpts = bed(180, 180);
     ArrangeParams params;
     params.allow_rotations = true;
+    params.allow_multi_materials_on_same_plate = false; // the tower, packed first, must not shut the parts out
     ArrangePolygons items;
     for (int i = 0; i < 40; ++i) items.push_back(item(shape({{0, 0}, {40, 0}, {40, 25}, {0, 25}})));
     ArrangePolygon tower = item(shape({{0, 0}, {35, 0}, {35, 20}, {0, 20}}));
     tower.is_wipe_tower = true;
+    tower.extrude_id_filament_types.clear(); // as the GUI hands a tower over
     ++tower.priority; // packed first, as Clone and Fill Plate hands it over
     items.push_back(tower);
     REQUIRE(arrange_dense(items, {}, bedpts, params));
